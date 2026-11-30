@@ -457,3 +457,13 @@ def test_bytecode_cache_does_not_reopen_g1(proj):
 def test_real_acceptance_edit_still_reopens_g1(proj):
     (proj / "tests/acceptance/test_rate_limit.py").write_text(TESTS + "# edited\n")
     hold(run("gatecheck.py", "--stage", "build", root=proj), "changed after G1 approval")
+
+
+# ---- CR-5: a SHA prefix shorter than 7 hex characters binds nothing -------------
+def test_short_head_sha_is_refused(proj):
+    hold(merge(proj, sha="a"), "evidence is for a different commit")
+
+
+def test_short_evidence_sha_in_form_is_refused(proj):
+    write(proj, "project/F9-pr-form.md", PR_FORM.replace("Evidence SHA: a1b2c3d4e5f6", "Evidence SHA: a1"))
+    hold(merge(proj), "no 'Evidence SHA:' line")  # the form's own SHA pattern already needs 7+ hex

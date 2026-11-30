@@ -113,8 +113,13 @@ def bound_sha(text, label):
     return None
 
 
+MIN_SHA = 7  # a shorter prefix matches too many commits to bind anything (second pass CR-5)
+
+
 def sha_matches(recorded, head):
-    return bool(recorded and head and (head.lower().startswith(recorded) or recorded.startswith(head.lower())))
+    if not recorded or not head or len(recorded) < MIN_SHA or len(head) < MIN_SHA:
+        return False
+    return head.lower().startswith(recorded.lower()) or recorded.lower().startswith(head.lower())
 
 
 def check_review(root, project, head_sha, problems):

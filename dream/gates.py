@@ -24,7 +24,10 @@ QUEUE = "70-Connections"
 RUNS = "_meta/dream-runs"
 PARA = ["00-Inbox", "10-Areas", "20-Projects", "30-Resources", "50-Entities", "90-Archive"]
 PROTECTED = ["Conversations", "Conversations-GPT", "60-Traces", "00-Inbox", "10-Areas", "20-Projects",
-             "30-Resources", "40-Hubs", "50-Entities", "90-Archive", QUEUE, "_meta/index"]
+             "30-Resources", "40-Hubs", "50-Entities", "90-Archive", QUEUE, "_meta/index",
+             # code-bearing paths a model could use to run code when a note opens (security review S-3);
+             # .obsidian/workspace*.json changes on every click, so only plugins and snippets are hashed
+             ".obsidian/plugins", ".obsidian/snippets", "_meta/tools"]
 GENERATOR = "G2-dream"
 MIN_QUOTE = 40
 CHUNK_RE = re.compile(r"^[0-9a-f]{16}$")
@@ -42,6 +45,23 @@ CONTROL = {"defect_rate": 0.40, "n": 50, "date": "2026-09-11",
 # ---- small helpers -----------------------------------------------------------
 def normalize(text: str) -> str:
     return re.sub(r"\s+", " ", unicodedata.normalize("NFC", text or "")).strip()
+
+
+MAX_TITLE, MAX_TEXT = 200, 2000
+_INERT = [("\\", "\\\\"), ("`", "\\`"), ("<", "&lt;"), ("[", "\\["), ("]", "\\]"),
+          ("%%", "%\\%"), ("{{", "{\\{")]
+
+
+def inert(text: str, limit: int = MAX_TEXT) -> str:
+    """Model or transcript text made safe to render in Obsidian (security review S-1): one line,
+    length-capped, with code spans/fences, HTML, Templater tags, wikilinks, embeds, links,
+    comments and template braces escaped so they show as plain text."""
+    t = normalize(text)
+    if len(t) > limit:
+        t = t[:limit - 1].rstrip() + "…"
+    for a, b in _INERT:
+        t = t.replace(a, b)
+    return re.sub(r"^([#>\-+*|=])", r"\\\1", t)
 
 
 def rel_path(vault, rel: str) -> str:
@@ -132,6 +152,12 @@ def safe_write(vault, rel: str, text: str) -> None:
         raise
 
 
+def _is_queue_card(rel: str) -> bool:
+    """A top-level 70-Connections/G2-*.md card (excluded from the snapshot by owner decision F-7).
+    fnmatch's * also crosses '/', so nested paths are checked explicitly (second pass CR-7)."""
+    return rel.count("/") == 1 and fnmatch.fnmatch(rel, f"{QUEUE}/G2-*.md")
+
+
 def snapshot(vault) -> dict:
     vault = Path(vault)
     out = {}
@@ -143,7 +169,7 @@ def snapshot(vault) -> dict:
             if not p.is_file():
                 continue
             rel = p.relative_to(vault).as_posix()
-            if fnmatch.fnmatch(rel, f"{QUEUE}/G2-*.md"):
+            if _is_queue_card(rel):
                 continue
             out[rel] = hashlib.sha256(p.read_bytes()).hexdigest()
     return out
@@ -241,7 +267,7 @@ def unique_slug(vault, title: str, taken: set) -> str:
 
 def render_note(cand: dict, run_id: str) -> str:
     fm = {
-        "title": cand["title"], "type": "connection-candidate", "connection_status": "pending",
+        "title": inert(cand["title"], MAX_TITLE), "type": "connection-candidate", "connection_status": "pending",
         "generator": GENERATOR, "generated": dt.date.today().isoformat(), "confidence": "medium",
         "apply_action": "flag-only", "kind": cand["kind"], "target": cand["target"],
         "evidence": [{"chunk_id": e["chunk_id"], "quote": normalize(e["quote"])} for e in cand["evidence"]],
@@ -251,12 +277,12 @@ def render_note(cand: dict, run_id: str) -> str:
         "tags": ["connection-candidate", "g2"], "review_status": "needs-review",
     }
     claims = cand.get("claims") or [cand["claim"]]
-    body = [f"# {cand['title']}", "", WARNING, "", "## The claim"]
-    body += [f"- {c}" for c in claims] if len(claims) > 1 else [claims[0]]
+    body = [f"# {inert(cand['title'], MAX_TITLE)}", "", WARNING, "", "## The claim"]
+    body += [f"- {inert(c)}" for c in claims] if len(claims) > 1 else [inert(claims[0])]
     body += ["", "## Evidence"]
     for e in cand["evidence"]:
-        body += [f"> {normalize(e['quote'])}", f"> — chunk `{e['chunk_id']}`", ""]
-    body += ["## Counter-evidence", normalize(cand["counter_evidence"]), ""]
+        body += [f"> {inert(e['quote'])}", f"> — chunk {inert(e['chunk_id'], 32)}", ""]
+    body += ["## Counter-evidence", inert(cand["counter_evidence"]), ""]
     return "---\n" + yaml.safe_dump(fm, sort_keys=False, allow_unicode=True) + "---\n" + "\n".join(body)
 
 

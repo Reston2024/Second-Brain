@@ -1,7 +1,8 @@
 # G3: required checks on the PR head commit. The protect-main ruleset requires gatecheck,
 # acceptance and policy (policy.yml), with branches up to date.
 # What a PR cannot change: the checker (tools/gatecheck.py) and workflow.yaml run from the
-# BASE branch. What a PR CAN change, and the owner must read at G4: project data the checker
+# BASE branch. Under pull_request GitHub runs THIS file from the PR, so the PR also controls the
+# evidence-SHA step below. What a PR CAN change, and the owner must read at G4: project data the checker
 # reads (record.jsonl, forms, spec) and the acceptance job, which runs the PR's own ci/test.sh.
 # The record's hash chain catches edits to existing lines, not new or rebuilt entries; any
 # change to record.jsonl makes the PR Tier 3 (approval-policy.yaml) so it is shown to the owner.
@@ -18,6 +19,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
+          persist-credentials: false  # PR code runs below; keep the token out of .git/config (S-6)
       - name: Evidence commit (last commit that changed anything but the PR form and review report)
         id: ev
         run: echo "sha=$(git log -1 --format=%H HEAD -- . ':(exclude)project/F9-pr-form.md' ':(exclude)project/review-report.md')" >> "$GITHUB_OUTPUT"

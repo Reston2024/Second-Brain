@@ -87,6 +87,8 @@ def select(vault, run_id, seed, limit):
             fh.write(json.dumps(before))
         with open(base / "selection.json", "x", encoding="utf-8") as fh:
             fh.write(json.dumps(selection, indent=2))
+        with open(base / "guarded.json", "x", encoding="utf-8") as fh:
+            fh.write(json.dumps(_guarded(vault)))
     except FileExistsError:
         return _hold(vault, run_id, "a baseline already exists for this run id; use a new run id")
     gates.safe_write(vault, f"{gates.RUNS}/{run_id}/selection.json", json.dumps(selection, indent=2))
@@ -94,11 +96,31 @@ def select(vault, run_id, seed, limit):
     return 0
 
 
+GUARDED = ("state.json", "spend.json")
+
+
+def _guarded(vault) -> dict:
+    """Hashes of the run's own bookkeeping, which sits in the model-writable run folder
+    (security review S-2). A change between --select and finalize is tampering."""
+    import hashlib
+    out = {}
+    for name in GUARDED:
+        p = _runs(vault) / name
+        out[name] = hashlib.sha256(p.read_bytes()).hexdigest() if p.is_file() else None
+    return out
+
+
 def _breach(vault, run_id, log, n_selected):
     log = dict(log, status="BREACH")
     gates.safe_write(vault, f"{gates.RUNS}/{run_id}.json", json.dumps(log, indent=2))
     _telemetry(vault, run_id, log, n_selected, breach=1)
-    print("BREACH: protected files changed during the run; STOP written; run marked BREACH")
+    written = list(log.get("written_files") or [])
+    if written:  # cards from a breached run may rest on tampered text (security review S-4)
+        gates.safe_write(vault, f"{gates.RUNS}/{run_id}-quarantine.json", json.dumps(
+            {"run_id": run_id, "why": "written during a run that ended in BREACH; their evidence is suspect",
+             "review_or_delete": written}, indent=2))
+    print("BREACH: protected files changed during the run; STOP written; run marked BREACH"
+          + (f"; {len(written)} cards listed in {run_id}-quarantine.json" if written else ""))
     return 3
 
 
@@ -116,18 +138,33 @@ def finalize(vault, run_id, usd=0.0):
     empty = {"run_id": run_id, "selected": sel["selected"], "generated": 0, "written": 0, "duplicates": 0}
     if gates.check_integrity(vault, before) == "BREACH":
         return _breach(vault, run_id, empty, len(sel["selected"]))
-    vault_sel = json.loads((folder / "selection.json").read_text(encoding="utf-8"))
+    try:
+        guarded = json.loads((base / "guarded.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        guarded = None
+    if guarded != _guarded(vault):
+        gates.safe_write(vault, f"{gates.RUNS}/STOP",
+                         f"state.json or spend.json changed during run {run_id} {dt.datetime.now().isoformat()}\n")
+        return _breach(vault, run_id, empty, len(sel["selected"]))
+    ok, reason = gates.preflight(vault, budget_cap(), dt.date.today())  # budget re-checked (S-2)
+    if not ok:
+        return _hold(vault, run_id, reason)
+    try:  # model output is untrusted: anything malformed is a hold, never a traceback (CR-1, CR-2)
+        vault_sel = json.loads((folder / "selection.json").read_text(encoding="utf-8"))
+        cands = json.loads((folder / "candidates.json").read_text(encoding="utf-8"))
+        analyzed = json.loads((folder / "analyzed.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return _hold(vault, run_id, f"run files missing or not valid JSON ({type(exc).__name__}); re-run the model step")
     if vault_sel != sel:
         return _hold(vault, run_id, "selection.json in the vault differs from the trusted baseline")
-    cands = json.loads((folder / "candidates.json").read_text(encoding="utf-8"))
-    analyzed = json.loads((folder / "analyzed.json").read_text(encoding="utf-8"))
-    if not isinstance(cands, list) or not isinstance(analyzed, list):
-        return _hold(vault, run_id, "candidates.json and analyzed.json must be JSON lists")
+    if not isinstance(cands, list) or not isinstance(analyzed, list) or not all(isinstance(a, str) for a in analyzed):
+        return _hold(vault, run_id, "candidates.json must be a JSON list and analyzed.json a list of paths")
     cands = gates.load_carried(vault) + cands
     ids = {e.get("chunk_id") for c in cands if isinstance(c, dict) for e in (c.get("evidence") or [])
-           if isinstance(e, dict)}
+           if isinstance(e, dict) and isinstance(e.get("chunk_id"), str)}
     # Only hash-protected transcripts from the trusted baseline may supply evidence text (review N-1).
-    sources = {c.get("source_transcript") for c in cands if isinstance(c, dict)}
+    sources = {c.get("source_transcript") for c in cands
+               if isinstance(c, dict) and isinstance(c.get("source_transcript"), str)}
     trusted = set(sel["selected"]) | {p for p in sources if isinstance(p, str)
                                       and chunks.TRANSCRIPT_RE.match(p) and p in before}
     store = chunks.load(vault, ids, trusted)
@@ -154,7 +191,7 @@ def finalize(vault, run_id, usd=0.0):
     state["processed"] = sorted(set(state["processed"]) | set(sel["selected"]))
     gates.safe_write(vault, f"{gates.RUNS}/state.json", json.dumps(state, indent=2))
     gates.safe_write(vault, f"{gates.RUNS}/spend.json", json.dumps(spend, indent=2))
-    for name in ("snapshot.json", "selection.json"):  # baseline holds vault filenames (PII); drop it when ok
+    for name in ("snapshot.json", "selection.json", "guarded.json"):  # baseline holds vault filenames (PII); drop it when ok
         (base / name).unlink(missing_ok=True)
     print(f"ok: {log['written']} written, {len(log['carried'])} carried, {log['duplicates']} duplicates, "
           f"{log['conflicts']} conflicts, rejected {log['rejected']}")
