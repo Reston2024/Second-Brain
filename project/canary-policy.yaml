@@ -1,0 +1,19 @@
+# Canary policy for SP-001 — frozen at G2.
+# The "canary" is the first supervised dream run (dry run on a vault copy, then the first live run).
+# Telemetry is built from the run log (_meta/dream-runs/<run_id>.json):
+#   {"elapsed_minutes": <run minutes>, "canary": {"requests": <transcripts processed>, <metric>: value},
+#    "control": {"requests": 50, "material_defect_rate": 0.40}}
+# canary_check: missing metric or too few transcripts = HOLD (2); limit exceeded = BREACH (3).
+window_minutes: 1          # a run is one window; any completed run satisfies it
+min_requests: 5            # at least 5 new transcripts before a run counts
+metrics:
+  - name: integrity_breaches        # files changed outside the allowed paths
+    max_value: 0
+  - name: forbidden_writes          # writes refused by safe_write
+    max_value: 0
+  - name: proposals_written
+    max_value: 25
+  - name: coverage_missing          # selected transcripts with no analyzer output
+    max_value: 0
+  - name: duplicate_share           # duplicates / generated; above 0.5 means the pass mostly repeats the vault
+    max_value: 0.5

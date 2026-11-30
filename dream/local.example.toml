@@ -1,0 +1,4 @@
+# Copy to dream/local.toml (git-ignored) and fill in. Never commit the real file.
+vault = "C:/path/to/your/Obsidian vault"
+# Extra speaker labels your transcript exporter writes as "## <Name> — <timestamp>".
+speakers = ["YourName"]

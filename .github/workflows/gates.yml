@@ -12,6 +12,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - name: Evidence commit (last commit that changed anything but the PR form and review report)
+        id: ev
+        run: echo "sha=$(git log -1 --format=%H HEAD -- . ':(exclude)project/F9-pr-form.md' ':(exclude)project/review-report.md')" >> "$GITHUB_OUTPUT"
       - name: Trusted copy of the checker (base branch)
         uses: actions/checkout@v4
         with:
@@ -29,7 +35,9 @@ jobs:
         env:
           B2P_ROOT: ${{ github.workspace }}
           B2P_WORKFLOW: ${{ github.workspace }}/.base/workflow/workflow.yaml
-        run: python3 .base/tools/gatecheck.py --stage merge --head-sha "${{ github.event.pull_request.head.sha }}"
+        # Evidence and review must name the last code commit; committing the forms themselves
+        # cannot void them, but any later code change still does.
+        run: python3 .base/tools/gatecheck.py --stage merge --head-sha "${{ steps.ev.outputs.sha }}"
   acceptance:
     runs-on: ubuntu-latest
     steps:
