@@ -467,3 +467,9 @@ def test_short_head_sha_is_refused(proj):
 def test_short_evidence_sha_in_form_is_refused(proj):
     write(proj, "project/F9-pr-form.md", PR_FORM.replace("Evidence SHA: a1b2c3d4e5f6", "Evidence SHA: a1"))
     hold(merge(proj), "no 'Evidence SHA:' line")  # the form's own SHA pattern already needs 7+ hex
+
+
+# ---- security re-review SR-2: a loose .pyc can shadow a module, so it counts as a change --
+def test_loose_bytecode_in_acceptance_reopens_g1(proj):
+    (proj / "tests/acceptance/yaml.pyc").write_bytes(b"\x00planted")
+    hold(run("gatecheck.py", "--stage", "build", root=proj), "changed after G1 approval")

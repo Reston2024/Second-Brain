@@ -43,9 +43,10 @@ CACHE_DIRS = {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
 
 
 def _is_cache(rel: Path) -> bool:
-    """Tool caches written by running the tests are not material inputs: hashing them made a
-    plain test run look like an edit to frozen acceptance tests."""
-    return bool(CACHE_DIRS.intersection(rel.parts)) or rel.suffix in (".pyc", ".pyo")
+    """Tool cache folders written by running the tests are not material inputs: hashing them made a
+    plain test run look like an edit to frozen acceptance tests. Loose .pyc files outside those
+    folders still count: Python imports them, so one could shadow a module (security review SR-2)."""
+    return bool(CACHE_DIRS.intersection(rel.parts[:-1]))
 
 
 def hash_path(root: Path, rel: str) -> str | None:

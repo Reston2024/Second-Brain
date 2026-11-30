@@ -48,14 +48,15 @@ def normalize(text: str) -> str:
 
 
 MAX_TITLE, MAX_TEXT = 200, 2000
-_INERT = [("\\", "\\\\"), ("`", "\\`"), ("<", "&lt;"), ("[", "\\["), ("]", "\\]"),
-          ("%%", "%\\%"), ("{{", "{\\{")]
+_INERT = [("\\", "\\\\"), ("`", "\\`"), ("~", "\\~"), ("<", "&lt;"), ("[", "\\["), ("]", "\\]"),
+          ("%%", "%\\%"), ("{{", "{\\{"), ("::", ":\\:"), ("#", "\\#")]
 
 
 def inert(text: str, limit: int = MAX_TEXT) -> str:
     """Model or transcript text made safe to render in Obsidian (security review S-1): one line,
-    length-capped, with code spans/fences, HTML, Templater tags, wikilinks, embeds, links,
-    comments and template braces escaped so they show as plain text."""
+    length-capped, with code spans and backtick/tilde fences, HTML, Templater tags, wikilinks,
+    embeds, Markdown links, comments, template braces, Dataview inline fields and tags escaped so
+    they show as plain text. Bare URLs may still auto-link (a click, never an automatic load)."""
     t = normalize(text)
     if len(t) > limit:
         t = t[:limit - 1].rstrip() + "…"
@@ -156,6 +157,30 @@ def _is_queue_card(rel: str) -> bool:
     """A top-level 70-Connections/G2-*.md card (excluded from the snapshot by owner decision F-7).
     fnmatch's * also crosses '/', so nested paths are checked explicitly (second pass CR-7)."""
     return rel.count("/") == 1 and fnmatch.fnmatch(rel, f"{QUEUE}/G2-*.md")
+
+
+_REVIEW_FIELDS = re.compile(r"^(connection_status|review_status):.*$", re.M)
+
+
+def queue_cards(vault) -> dict:
+    """Hashes of the top-level G2 cards with the owner's review fields masked (second pass SR-1).
+    F-7 keeps cards out of the snapshot so reviewing never trips a breach; this lets finalize
+    still prove that only run_gate added cards and nobody else rewrote one."""
+    q = Path(vault) / QUEUE
+    out = {}
+    for p in sorted(q.glob("G2-*.md")) if q.is_dir() else []:
+        if p.is_file():
+            masked = _REVIEW_FIELDS.sub(r"\1: -", p.read_text(encoding="utf-8", errors="replace"))
+            out[f"{QUEUE}/{p.name}"] = hashlib.sha256(masked.encode("utf-8")).hexdigest()
+    return out
+
+
+def queue_tampered(before: dict, after: dict, written) -> list:
+    """Cards that are new but not written by run_gate, or whose content changed beyond review fields.
+    Deleted cards are fine: deleting is how the owner discards a proposal."""
+    written = set(written or [])
+    return sorted(rel for rel, h in after.items()
+                  if (rel not in before and rel not in written) or (rel in before and before[rel] != h))
 
 
 def snapshot(vault) -> dict:
@@ -438,8 +463,11 @@ def report(vault) -> dict:
         except (ValueError, OSError):
             continue
         if isinstance(log, dict) and "generated" in log:
-            generated += int(log.get("generated", 0))
-            duplicates += int(log.get("duplicates", 0))
+            try:  # run logs sit in a model-writable folder; skip a malformed one (SR-6)
+                g, d = int(log.get("generated", 0)), int(log.get("duplicates", 0))
+            except (TypeError, ValueError):
+                continue
+            generated, duplicates = generated + g, duplicates + d
     return {"accepted": acc, "rejected": rej, "pending": counts.get("pending", 0),
             "accept_rate": (acc / (acc + rej)) if (acc + rej) else None,
             "duplicate_share": (duplicates / generated) if generated else None,

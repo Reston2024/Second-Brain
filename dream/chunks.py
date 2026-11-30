@@ -105,9 +105,13 @@ def load(vault, ids, transcripts):
         import duckdb  # lazy: only on the owner's PC
         con = duckdb.connect(str(db), read_only=True)
         try:
-            for cid, text in con.execute(
-                    "SELECT chunk_id, text FROM chunks WHERE chunk_id IN (SELECT unnest(?))", [missing]).fetchall():
-                found[cid] = text
+            found.update(transcript_rows(con.execute(
+                "SELECT chunk_id, path, text FROM chunks WHERE chunk_id IN (SELECT unnest(?))", [missing]).fetchall()))
         finally:
             con.close()
     return found
+
+
+def transcript_rows(rows) -> dict:
+    """Index rows usable as evidence: raw transcripts only, never derived notes (security review SR-6)."""
+    return {cid: text for cid, path, text in rows if isinstance(path, str) and TRANSCRIPT_RE.match(path)}

@@ -1,11 +1,14 @@
 # G3: required checks on the PR head commit. The protect-main ruleset requires gatecheck,
 # acceptance and policy (policy.yml), with branches up to date.
-# What a PR cannot change: the checker (tools/gatecheck.py) and workflow.yaml run from the
-# BASE branch. Under pull_request GitHub runs THIS file from the PR, so the PR also controls the
-# evidence-SHA step below. What a PR CAN change, and the owner must read at G4: project data the checker
-# reads (record.jsonl, forms, spec) and the acceptance job, which runs the PR's own ci/test.sh.
+#
+# gatecheck runs the BASE branch's checker and workflow.yaml over the PR's files as data. No PR
+# code runs in that job, so the PR cannot replace the checker before it runs (security review SR-7).
+# Under pull_request GitHub runs THIS file from the PR, so a PR can still edit this workflow,
+# including the evidence-SHA step; that makes it Tier 3 and the owner reads the diff at G4.
+# What a PR CAN change, and the owner must read at G4: project data the checker reads
+# (record.jsonl, forms, spec) and the acceptance job, which runs the PR's own code.
 # The record's hash chain catches edits to existing lines, not new or rebuilt entries; any
-# change to record.jsonl makes the PR Tier 3 (approval-policy.yaml) so it is shown to the owner.
+# change to record.jsonl makes the PR Tier 3 (approval-policy.yaml).
 name: gates
 on:
   pull_request:
@@ -15,11 +18,12 @@ jobs:
   gatecheck:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: PR files (data only; nothing from this checkout is executed)
+        uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
-          persist-credentials: false  # PR code runs below; keep the token out of .git/config (S-6)
+          persist-credentials: false
       - name: Evidence commit (last commit that changed anything but the PR form and review report)
         id: ev
         run: echo "sha=$(git log -1 --format=%H HEAD -- . ':(exclude)project/F9-pr-form.md' ':(exclude)project/review-report.md')" >> "$GITHUB_OUTPUT"
@@ -28,15 +32,12 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           path: .base
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: pip install -r .base/tools/requirements.txt
-      - name: Diagrams match workflow.yaml
-        run: python3 tools/render_diagrams.py --check
-      - name: Gate pack (controls still block, PR tools)
-        run: python3 -m pytest tests/gate_pack -q
-      - name: Gates for merge (base checker, base workflow, PR data, bound to head SHA)
+      - name: Gates for merge (base checker, base workflow, PR data, bound to the evidence commit)
         env:
           B2P_ROOT: ${{ github.workspace }}
           B2P_WORKFLOW: ${{ github.workspace }}/.base/workflow/workflow.yaml
@@ -47,9 +48,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false  # PR code runs here; keep the token out of .git/config
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: pip install -r tools/requirements.txt
-      - name: Acceptance tests
+      - name: Diagrams match workflow.yaml
+        run: python3 tools/render_diagrams.py --check
+      - name: Gate pack (the PR's own controls still block)
+        run: python3 -m pytest tests/gate_pack -q
+      - name: Acceptance and unit tests
         run: ./ci/test.sh

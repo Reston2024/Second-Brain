@@ -41,8 +41,38 @@ def budget_cap() -> float:
     return float(proj.get("budget_cap_usd", 0))
 
 
+def _base_root() -> Path:
+    return Path(os.environ.get("DREAM_BASELINE_DIR") or (REPO / ".dream-baseline"))
+
+
 def _baseline(run_id) -> Path:
-    return Path(os.environ.get("DREAM_BASELINE_DIR") or (REPO / ".dream-baseline")) / run_id
+    return _base_root() / run_id
+
+
+def _anchor_hold(vault):
+    """Checks against state kept OUTSIDE the vault, which the model cannot reach (security review SR-5):
+    a STOP that was deleted from the vault, or bookkeeping changed between runs."""
+    root = _base_root()
+    if (root / "STOP").exists():
+        return f"STOP present at {root / 'STOP'} (a breach was recorded); review it, then delete that file"
+    anchor = root / "anchor.json"
+    if anchor.is_file():
+        try:
+            expected = json.loads(anchor.read_text(encoding="utf-8"))
+        except ValueError:
+            return f"{anchor} is unreadable; review it, then delete it"
+        if expected != _guarded(vault):
+            return (f"state.json, spend.json or carried.json changed outside a run; if you edited them by hand, "
+                    f"delete {anchor} to accept the change")
+    return None
+
+
+def _write_anchor(vault):
+    root = _base_root()
+    root.mkdir(parents=True, exist_ok=True)
+    tmp = root / "anchor.json.tmp"
+    tmp.write_text(json.dumps(_guarded(vault)), encoding="utf-8")
+    os.replace(tmp, root / "anchor.json")
 
 
 def _runs(vault):
@@ -62,6 +92,9 @@ def _hold(vault, run_id, reason):
 
 
 def select(vault, run_id, seed, limit):
+    reason = _anchor_hold(vault)
+    if reason:
+        return _hold(vault, run_id, reason)
     ok, reason = gates.preflight(vault, budget_cap(), dt.date.today())
     if not ok:
         return _hold(vault, run_id, reason)
@@ -89,6 +122,8 @@ def select(vault, run_id, seed, limit):
             fh.write(json.dumps(selection, indent=2))
         with open(base / "guarded.json", "x", encoding="utf-8") as fh:
             fh.write(json.dumps(_guarded(vault)))
+        with open(base / "queue.json", "x", encoding="utf-8") as fh:
+            fh.write(json.dumps(gates.queue_cards(vault)))
     except FileExistsError:
         return _hold(vault, run_id, "a baseline already exists for this run id; use a new run id")
     gates.safe_write(vault, f"{gates.RUNS}/{run_id}/selection.json", json.dumps(selection, indent=2))
@@ -96,7 +131,7 @@ def select(vault, run_id, seed, limit):
     return 0
 
 
-GUARDED = ("state.json", "spend.json")
+GUARDED = ("state.json", "spend.json", "carried.json")  # carried.json: AC-7, none dropped (SR-2)
 
 
 def _guarded(vault) -> dict:
@@ -110,10 +145,14 @@ def _guarded(vault) -> dict:
     return out
 
 
-def _breach(vault, run_id, log, n_selected):
+def _breach(vault, run_id, log, n_selected, telemetry=True):
     log = dict(log, status="BREACH")
+    root = _base_root()  # a copy of STOP outside the vault, so deleting the vault's STOP does not clear it
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "STOP").write_text(f"breach in run {run_id} at {dt.datetime.now().isoformat()}\n", encoding="utf-8")
     gates.safe_write(vault, f"{gates.RUNS}/{run_id}.json", json.dumps(log, indent=2))
-    _telemetry(vault, run_id, log, n_selected, breach=1)
+    if telemetry:
+        _telemetry(vault, run_id, log, n_selected, breach=1)
     written = list(log.get("written_files") or [])
     if written:  # cards from a breached run may rest on tampered text (security review S-4)
         gates.safe_write(vault, f"{gates.RUNS}/{run_id}-quarantine.json", json.dumps(
@@ -129,6 +168,8 @@ def finalize(vault, run_id, usd=0.0):
     folder = _runs(vault) / run_id
     if (_runs(vault) / "STOP").exists():  # the kill switch applies to both phases (review N-7)
         return _hold(vault, run_id, f"STOP file present ({gates.RUNS}/STOP); review the breach first")
+    if (_base_root() / "STOP").exists():
+        return _hold(vault, run_id, f"STOP present at {_base_root() / 'STOP'}; review the breach first")
     try:
         before = json.loads((base / "snapshot.json").read_text(encoding="utf-8"))
         sel = json.loads((base / "selection.json").read_text(encoding="utf-8"))
@@ -176,11 +217,26 @@ def finalize(vault, run_id, usd=0.0):
             if chunks.TRANSCRIPT_RE.match(p) and m and m.group(1) >= gates.CUTOFF.isoformat():
                 trusted.add(p)
         store = chunks.load(vault, ids, trusted)
-    log = gates.run_gate(vault, cands, sel["selected"], analyzed, store, run_id, cap=25,
-                         seed=sel["seed"], sampled=sel["sampled"])
-    _telemetry(vault, run_id, log, len(sel["selected"]), breach=0)
+    try:
+        queue_before = json.loads((base / "queue.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return _hold(vault, run_id, f"trusted queue baseline missing at {base}; run --select first")
+    elapsed = max(1, round((dt.datetime.now().timestamp() - (base / "guarded.json").stat().st_mtime) / 60))
+    try:
+        log = gates.run_gate(vault, cands, sel["selected"], analyzed, store, run_id, cap=25,
+                             seed=sel["seed"], sampled=sel["sampled"])
+    except PermissionError as exc:  # a refused write is a forbidden write, not a crash (SR-3, SR-5)
+        gates.safe_write(vault, f"{gates.RUNS}/STOP", f"refused write during run {run_id}: {exc}\n")
+        _telemetry(vault, run_id, empty, len(sel["selected"]), breach=1, forbidden=1, elapsed=elapsed)
+        return _breach(vault, run_id, empty, len(sel["selected"]), telemetry=False)
+    _telemetry(vault, run_id, log, len(sel["selected"]), breach=0, elapsed=elapsed)
     if gates.check_integrity(vault, before) == "BREACH":
         return _breach(vault, run_id, log, len(sel["selected"]))
+    tampered = gates.queue_tampered(queue_before, gates.queue_cards(vault), log.get("written_files"))
+    if tampered:  # cards not written by run_gate, or rewritten beyond review fields (SR-1)
+        gates.safe_write(vault, f"{gates.RUNS}/STOP",
+                         f"review queue tampered during run {run_id}: {', '.join(tampered)}\n")
+        return _breach(vault, run_id, dict(log, tampered=tampered), len(sel["selected"]))
     if log["status"] != "ok":
         return _hold(vault, run_id, f"{log['status']} {log.get('coverage_missing', '')}")
     try:  # work out spend before touching state, so a bad spend.json is a clean hold (review N-12)
@@ -188,10 +244,15 @@ def finalize(vault, run_id, usd=0.0):
     except (TypeError, ValueError) as exc:
         return _hold(vault, run_id, f"spend.json is unreadable or has a non-numeric value ({exc}); fix it by hand")
     state = _load_state(vault)
+    now = _guarded(vault)  # re-check right before writing: still the bytes we verified (SR-5)
+    if any(now[k] != guarded[k] for k in ("state.json", "spend.json")):
+        gates.safe_write(vault, f"{gates.RUNS}/STOP", f"state.json or spend.json changed during run {run_id}\n")
+        return _breach(vault, run_id, log, len(sel["selected"]))
     state["processed"] = sorted(set(state["processed"]) | set(sel["selected"]))
     gates.safe_write(vault, f"{gates.RUNS}/state.json", json.dumps(state, indent=2))
     gates.safe_write(vault, f"{gates.RUNS}/spend.json", json.dumps(spend, indent=2))
-    for name in ("snapshot.json", "selection.json", "guarded.json"):  # baseline holds vault filenames (PII); drop it when ok
+    _write_anchor(vault)
+    for name in ("snapshot.json", "selection.json", "guarded.json", "queue.json"):  # vault filenames (PII); drop when ok
         (base / name).unlink(missing_ok=True)
     print(f"ok: {log['written']} written, {len(log['carried'])} carried, {log['duplicates']} duplicates, "
           f"{log['conflicts']} conflicts, rejected {log['rejected']}")
@@ -215,10 +276,10 @@ def _new_spend(vault, run_id, usd):
     return {"usd": round(base + sum(runs.values()), 4), "runs": runs}
 
 
-def _telemetry(vault, run_id, log, n_selected, breach):
+def _telemetry(vault, run_id, log, n_selected, breach, forbidden=0, elapsed=1):
     gen = int(log.get("generated", 0))
-    tel = {"elapsed_minutes": 1, "canary": {
-        "requests": n_selected, "integrity_breaches": breach, "forbidden_writes": 0,
+    tel = {"elapsed_minutes": elapsed, "canary": {
+        "requests": n_selected, "integrity_breaches": breach, "forbidden_writes": forbidden,
         "proposals_written": int(log.get("written", 0)),
         "coverage_missing": len(log.get("coverage_missing", [])),
         "duplicate_share": (int(log.get("duplicates", 0)) / gen) if gen else 0.0},
