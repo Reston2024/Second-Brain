@@ -219,12 +219,46 @@ def check_promote(entries, project, digest, problems):
         problems.append(f"latest canary result for this digest is {canaries[-1].get('result')}, not healthy")
 
 
+FORM_PATHS = ("project/F9-pr-form.md", "project/review-report.md")
+
+
+def evidence_commit(root):
+    """Last commit that changed anything other than the two forms, or None outside git.
+
+    The forms are written after the evidence they describe, so commits that touch only
+    them do not move the evidence commit. Any other change does."""
+    import subprocess
+    cmd = ["git", "-C", str(root), "log", "-1", "--format=%H", "HEAD", "--", "."]
+    cmd += [f":(exclude){p}" for p in FORM_PATHS]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    sha = r.stdout.strip()
+    return sha if r.returncode == 0 and re.fullmatch(r"[0-9a-f]{40}", sha) else None
+
+
+def bind_evidence(root, head_sha, problems):
+    """N-17a: the gate, not the CI wiring, decides which commit the forms must name."""
+    derived = evidence_commit(root)
+    if head_sha is None:
+        if derived is None:
+            problems.append("cannot determine the evidence commit: not a git checkout; pass --head-sha")
+        return derived
+    if derived is not None and not sha_matches(head_sha, derived):
+        problems.append(f"commits after {head_sha[:12]} change more than the PR form and review report; "
+                        f"evidence must name {derived[:12]}")
+    return head_sha
+
+
 def run(stage, candidate_sha=None, digest=None, head_sha=None):
     root = wf.repo_root()
     wfdef = wf.load_workflow(root)
     gates = wf.gate_map(wfdef)
     entries = wf.read_record(root)
     problems = list(wf.verify_chain(entries))
+    if stage == "merge":  # release/promote run on main after the merge commit; binding is a PR-time check
+        head_sha = bind_evidence(root, head_sha, problems)
     if not entries:
         problems.append("project/record.jsonl is empty; run record.py init")
     level = STAGES.index(stage)

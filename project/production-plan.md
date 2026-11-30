@@ -44,4 +44,17 @@ G4, G5, G6: you (owner_github: Reston2024), on one account. G4 is your merge cli
 - **G5 is the dry run you start.** `deploy_target: none`, so the release workflow's build and attestation produce the gates package, and the "canary" is the supervised run.
 - **G6 is turning on the weekly schedule.**
 
-Tier 3 residual risk: not applicable (Tier 2).
+## Tier 3 (raised 2026-11-30, owner chose one PR at Tier 3)
+Why: the PR changes `.github/`, `tools/`, `tests/gate_pack/` and `project/record.jsonl`.
+Extra controls: a second independent review pass and a security review, both recorded in
+`review-report.md` (gatecheck holds without `Second pass: pass` and `Security review: pass`), and a
+rollback rehearsal before G5: on the vault copy, delete that run's `G2-*.md` cards and run folder,
+restore `state.json`/`spend.json` from the copy, and confirm the integrity snapshot matches.
+
+Residual risks the owner accepts at G2:
+| # | Risk | Why accepted |
+| --- | --- | --- |
+| R-1 | A bad spend value holds the run *after* cards are written (N-14). | State does not advance, so the next run re-selects the same transcripts and de-duplication drops repeats. Cost: one re-run, no data loss. |
+| R-2 | Files outside the protected folders (vault root, `.obsidian/`, other `_meta/` files) are not hash-checked. | Only the prompt rule protects them; the gate code never writes there. |
+| R-3 | `record.jsonl` and the forms are PR data; the hash chain catches edits, not rebuilt or added entries. | Any record change is Tier 3 and shown to the owner, who reads its diff before G4. |
+| R-4 | The model step reads selected transcripts through the owner's Claude session (data class: PII). | Same exposure as any Claude chat; gate code makes no network calls; no vault content is committed. |

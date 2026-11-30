@@ -171,10 +171,10 @@ def _new_spend(vault, run_id, usd):
     runs = data.get("runs", {})
     if not isinstance(runs, dict):
         raise ValueError("spend.json 'runs' is not an object")
-    runs = {k: float(v) for k, v in runs.items()}
+    runs = {k: gates.money(v) for k, v in runs.items()}
     # anything recorded by hand outside "runs" is kept as a base amount (review N-8)
-    base = float(data.get("usd", 0) or 0) - sum(runs.values())
-    runs[run_id] = float(usd)
+    base = gates.money(data.get("usd", 0) or 0) - sum(runs.values())
+    runs[run_id] = gates.money(usd)
     return {"usd": round(base + sum(runs.values()), 4), "runs": runs}
 
 

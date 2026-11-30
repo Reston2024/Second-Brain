@@ -14,7 +14,8 @@ bound to one commit; a later commit voids it.
 3. Smoke test the critical flow: `./ci/verify-smoke.sh` (project-specific). On failure, save the
    step trace and any screenshot under `evidence-pack/$SHA/`.
 4. Acceptance: `./ci/test.sh`. Every AC-n in project/F2-spec.md must pass.
-5. Gates: `python3 tools/gatecheck.py --stage merge --head-sha "$SHA"`.
+5. Gates: `python3 tools/gatecheck.py --stage merge` (it derives the evidence commit itself;
+   a later code commit voids the forms, a commit touching only F9/review-report does not).
 6. Write `Evidence SHA: $SHA` and the AC rows into F9 from what you observed in steps 3-5.
 
 ## Rules

@@ -384,3 +384,76 @@ def test_diagram_drift_detected(proj):
     mmd = proj / "project/diagrams/workflow.mmd"
     mmd.write_text(mmd.read_text() + "%% hand edit\n")
     assert run("render_diagrams.py", "--check", root=proj).returncode == 1
+
+
+# ---- N-17a: the gate itself binds the forms to the evidence commit -------------
+FORMS = ("project/F9-pr-form.md", "project/review-report.md")
+
+
+def git(root, *args):
+    r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    return r.stdout.strip()
+
+
+def git_repo(root):
+    git(root, "init", "-q", "-b", "main")
+    git(root, "config", "user.email", "t@example.invalid")
+    git(root, "config", "user.name", "t")
+    for f in FORMS:  # forms are written after the evidence commit
+        (root / f).unlink()
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "code")
+    return git(root, "rev-parse", "HEAD")
+
+
+def add_forms(root, sha):
+    write(root, "project/F9-pr-form.md", PR_FORM.replace("a1b2c3d4e5f6", sha))
+    write(root, "project/review-report.md", REVIEW.replace("a1b2c3d4e5f6", sha))
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "forms")
+
+
+def test_merge_without_head_sha_outside_git_holds(proj):
+    hold(run("gatecheck.py", "--stage", "merge", root=proj), "cannot determine the evidence commit")
+
+
+def test_merge_derives_evidence_commit_from_git(proj):
+    sha = git_repo(proj)
+    add_forms(proj, sha)
+    r = run("gatecheck.py", "--stage", "merge", root=proj)
+    assert r.returncode == 0, r.stdout
+
+
+def test_code_commit_after_evidence_voids_it_without_head_sha(proj):
+    sha = git_repo(proj)
+    add_forms(proj, sha)
+    write(proj, "src/app.py", "x = 1\n")
+    git(proj, "add", "-A")
+    git(proj, "commit", "-q", "-m", "later code")
+    hold(run("gatecheck.py", "--stage", "merge", root=proj), "evidence is for a different commit")
+
+
+def test_stale_head_sha_cannot_cover_later_code(proj):
+    sha = git_repo(proj)
+    add_forms(proj, sha)
+    write(proj, "src/app.py", "x = 1\n")
+    git(proj, "add", "-A")
+    git(proj, "commit", "-q", "-m", "later code")
+    hold(merge(proj, sha=sha), "change more than the PR form and review report")
+
+
+# ---- running the tests must not look like editing them ---------------------
+def test_bytecode_cache_does_not_reopen_g1(proj):
+    cache = proj / "tests/acceptance/__pycache__"
+    cache.mkdir()
+    (cache / "test_rate_limit.cpython-312-pytest-8.pyc").write_bytes(b"\x00cache")
+    (proj / "tests/acceptance/.pytest_cache").mkdir()
+    (proj / "tests/acceptance/.pytest_cache/v").write_text("x")
+    r = run("gatecheck.py", "--stage", "build", root=proj)
+    assert r.returncode == 0, r.stdout
+
+
+def test_real_acceptance_edit_still_reopens_g1(proj):
+    (proj / "tests/acceptance/test_rate_limit.py").write_text(TESTS + "# edited\n")
+    hold(run("gatecheck.py", "--stage", "build", root=proj), "changed after G1 approval")

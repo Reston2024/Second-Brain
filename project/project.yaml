@@ -6,7 +6,7 @@ owner: "Reston2024"
 owner_github: "Reston2024"  # the only human approver (G0-G6)
 agent_github: ""            # single-account mode: the agent uses a fine-grained token on owner_github (no second account)
 users: only-me
-tier: 2                     # standard; blast radius = time lost on bad notes; proposals-only design
+tier: 3                     # raised from 2: the PR changes CI, the gate checker, the gate pack and the record; blast radius = time lost on bad notes
 data_class: pii             # vault transcripts hold personal background, legal and OSINT material
 regulatory_flags: []
 budget_cap_usd: 50          # owner choice "Under $50"; dream runs on the Claude Code subscription

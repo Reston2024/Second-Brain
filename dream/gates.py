@@ -378,11 +378,26 @@ def preflight(vault, budget_cap_usd, today):
     if stale > 100:
         return False, f"{stale} proposals unreviewed for more than 28 days; review the queue first"
     spend = vault / RUNS / "spend.json"
-    if spend.is_file():
-        usd = float(json.loads(spend.read_text(encoding="utf-8")).get("usd", 0))
-        if usd >= float(budget_cap_usd):
-            return False, f"budget cap reached (${usd:.2f} of ${budget_cap_usd})"
+    try:
+        cap = money(budget_cap_usd)
+        data = json.loads(spend.read_text(encoding="utf-8")) if spend.is_file() else {}
+        usd = money(data.get("usd", 0) if isinstance(data, dict) else "bad")
+    except (TypeError, ValueError) as exc:
+        return False, f"spend.json or the budget cap is unreadable ({exc}); fix it by hand"
+    if usd >= cap:
+        return False, f"budget cap reached: spend ${usd:.2f} of ${cap:.2f}"
     return True, "ok"
+
+
+def money(value) -> float:
+    """A dollar amount: finite and not negative. NaN, infinity, negatives and text raise
+    ValueError, because any of them would let spend slip past the budget cap (review N-19)."""
+    if isinstance(value, bool):
+        raise ValueError(f"not an amount: {value!r}")
+    amount = float(value)
+    if amount != amount or amount in (float("inf"), float("-inf")) or amount < 0:
+        raise ValueError(f"not a finite, non-negative amount: {value!r}")
+    return amount
 
 
 def report(vault) -> dict:

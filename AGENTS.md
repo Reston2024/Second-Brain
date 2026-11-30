@@ -11,7 +11,7 @@ This repository runs the Brainstorm-to-Production workflow (solo approval). `wor
 | --- | --- |
 | Where are we | `python3 tools/record.py status` |
 | May I proceed | `python3 tools/gatecheck.py --stage design\|build\|merge\|release\|promote` |
-| Merge readiness for this commit | `python3 tools/gatecheck.py --stage merge --head-sha "$(git rev-parse HEAD)"` |
+| Merge readiness | `python3 tools/gatecheck.py --stage merge` (derives the evidence commit from git) |
 | Verify the running app | the `verify` skill in `.claude/skills/verify/` |
 | Prove the controls still block | `python3 -m pytest tests/gate_pack -q` |
 | Diagrams in sync | `python3 tools/render_diagrams.py --check` (regenerate: drop `--check`) |

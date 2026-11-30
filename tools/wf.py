@@ -39,6 +39,15 @@ def gate_map(workflow: dict) -> dict:
     return {g["id"]: g for g in workflow["gates"]}
 
 
+CACHE_DIRS = {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
+
+
+def _is_cache(rel: Path) -> bool:
+    """Tool caches written by running the tests are not material inputs: hashing them made a
+    plain test run look like an edit to frozen acceptance tests."""
+    return bool(CACHE_DIRS.intersection(rel.parts)) or rel.suffix in (".pyc", ".pyo")
+
+
 def hash_path(root: Path, rel: str) -> str | None:
     """sha256 of a file, or of a directory's sorted (relative path, content) pairs.
 
@@ -49,7 +58,7 @@ def hash_path(root: Path, rel: str) -> str | None:
         return "sha256:" + hashlib.sha256(target.read_bytes()).hexdigest()
     if target.is_dir():
         digest = hashlib.sha256()
-        for f in sorted(p for p in target.rglob("*") if p.is_file()):
+        for f in sorted(p for p in target.rglob("*") if p.is_file() and not _is_cache(p.relative_to(target))):
             digest.update(str(f.relative_to(target)).replace(os.sep, "/").encode())
             digest.update(b"\0")
             digest.update(f.read_bytes())
