@@ -1,0 +1,30 @@
+# Diff-triggered review checklist, read by the step-11 reviewer agent from the BASE branch.
+# Each item: a trigger visible in a diff, the check to run, and the incident that motivated it.
+# Run only the items whose trigger matches. Add an item only when a miss recurs in 2+ PRs,
+# is detectable from a diff, survives an agent's attempt to disprove it, and you approve it.
+# Prune on a schedule (step 14 proposes removals for items that never fire).
+items:
+  - id: RC-1
+    trigger: "new or changed dependency manifest (requirements*.txt, package.json, pyproject.toml, go.mod)"
+    check: "package exists on the official registry, pinned version, licence compatible, not typo-squatted"
+    motivated_by: "AI-suggested packages that do not exist or are look-alikes (slopsquatting)"
+  - id: RC-2
+    trigger: "a test file loses an assert, gains skip/xfail/sleep/retry, or is deleted"
+    check: "the PR form names the reason; otherwise must-fix"
+    motivated_by: "agents loosening tests to reach green"
+  - id: RC-3
+    trigger: "logging, print or telemetry call added near request, user or patient data"
+    check: "no secrets, tokens, PII or PHI reach logs"
+    motivated_by: "sensitive data leaking to logs"
+  - id: RC-4
+    trigger: "network call, URL, or new outbound host"
+    check: "host is on the F5 egress allow-list; timeouts and error handling present"
+    motivated_by: "unbounded calls and exfiltration paths"
+  - id: RC-5
+    trigger: "auth, permission, role or session code changed"
+    check: "deny-by-default preserved; negative test exists for the unauthorized case"
+    motivated_by: "authorization regressions"
+  - id: RC-6
+    trigger: "schema migration or data backfill"
+    check: "reversible or roll-forward plan in production-plan.md; tested on a copy"
+    motivated_by: "irreversible migrations blocking rollback"

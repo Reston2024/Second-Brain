@@ -1,0 +1,178 @@
+# Single source of truth for the Brainstorm-to-Production workflow.
+# Diagrams, the skill's step/gate tables and the gate checker all read this file.
+# After editing: python3 tools/render_diagrams.py   (regenerate)
+#                python3 tools/render_diagrams.py --check   (CI fails on drift)
+version: "1.1.0"
+name: Brainstorm to Production
+summary: You decide and are the only approver. Claude researches, drafts and builds within scope. Independence comes from a separate reviewer agent, protected CI and checks the builder cannot edit, not from a second person.
+approval_model: solo-single-account   # one human, one GitHub account; the agent uses a restricted fine-grained token on that account
+enforcement: enforce   # observe = report would-holds without blocking (rollout); enforce = block
+
+owners:
+  you: Project owner and sole approver (decides, answers pop-ups, fills the PR form, approves every gate)
+  claude: Claude (researches, drafts forms, builds inside scope under a restricted identity)
+  reviewer: Independent reviewer agents in fresh contexts (never a second human)
+  ci: Protected CI and GitHub branch protection
+
+tiers:
+  "1":
+    name: Low
+    examples: docs, tests-only, scripts, non-production tooling
+    fast_lane: true
+    skip_steps: ["02", "03", "05", "06", "11"]
+  "2":
+    name: Standard
+    examples: runtime behavior of product code
+    fast_lane: false
+  "3":
+    name: High
+    examples: auth, payments, PII/PHI, infrastructure, CI, dependencies, agent configuration, migrations
+    fast_lane: false
+    extra: Second independent review pass and a security review recorded in review-report.md; rollback rehearsed before G5; owner accepts residual risk at G2
+
+regulatory_flags:
+  fda: [design-controls.md, risk-management-iso14971.md, software-classification.md]
+  hipaa: [phi-data-flow.md, baa-confirmation.md, minimum-necessary.md]
+  eu_ai_act: [ai-act-classification-memo.md, transparency-obligations.md]
+
+phases:
+  - id: frame
+    name: Frame the project
+    roles: "You decide / Claude researches"
+  - id: design
+    name: Research and design
+    roles: "Claude drafts / You resolve and approve"
+  - id: build
+    name: Build and verify
+    roles: "Agents build / CI checks / You approve"
+  - id: release
+    name: Release, recover and learn
+    roles: "Trusted CI builds / You authorize"
+
+steps:
+  - {id: "01", phase: frame, name: Intake, owner: you, mode: popups,
+     does: "Goal, users, risk tier, data class, regulatory flags, deadline, budget cap",
+     outputs: [project.yaml], skills: ["mattpocock-skills:to-questionnaire"]}
+  - {id: "02", phase: frame, name: Feasibility scan, owner: claude,
+     does: "Dated scan of prior art, blockers and obvious risks; vet any tool or dependency",
+     outputs: [feasibility-scan.md], skills: ["anthropic-skills:gate-spec-tool", "anthropic-skills:gate-spec-repo"]}
+  - {id: "03", phase: frame, name: Brainstorm, owner: claude,
+     does: "3-5 options with cost, risk and the strongest objection to each; steelman discarded ideas",
+     outputs: [brainstorm.md], skills: ["superpowers:brainstorming", "product-management:product-brainstorming"]}
+  - {id: "04", phase: frame, name: Pick, owner: you, mode: popups,
+     does: "Choose, merge, or stop and archive the brief",
+     outputs: [F1-idea-brief.md]}
+  - {id: "05", phase: design, name: Verified research, owner: claude,
+     does: "Dated sources, claim-level citations, conflicts, null results, steelman; if it overturns the idea, reopen G0",
+     outputs: [research-memo.md], on_overturn: G0,
+     skills: ["anthropic-skills:deep-research", "anthropic-skills:gate-spec-claim"]}
+  - {id: "06", phase: design, name: Clarify, owner: you, mode: popups,
+     does: "Resolve every high-severity assumption before the spec is drafted",
+     outputs: [assumption-risk-register.md], skills: ["mattpocock-skills:grill-me"]}
+  - {id: "07", phase: design, name: Spec and design, owner: claude,
+     does: "EARS requirements with AC IDs (F2), acceptance tests, ADR (F3), threat model",
+     outputs: [F2-spec.md, F3-adr.md, threat-model.md, tests/acceptance/],
+     skills: ["mattpocock-skills:to-spec", "documentation-generation:architecture-decision-records", "claude-security:threat-model", "security-scanning:stride-analysis-patterns"]}
+  - {id: "07b", phase: design, name: Regulatory artifacts, owner: claude, conditional: regulatory_flags,
+     does: "Only when intake flags FDA, HIPAA or EU AI Act; classification decision is yours",
+     outputs: [regulatory/],
+     skills: ["ai-governance-legal:use-case-triage", "ai-governance-legal:reg-gap-analysis", "privacy-legal:pia-generation"]}
+  - {id: "08", phase: design, name: Production plan, owner: claude,
+     does: "Risk-tiered tests, rollout, recovery, budget caps, and the canary policy (metrics, window, sample, limits) frozen here",
+     outputs: [production-plan.md, canary-policy.yaml],
+     skills: ["superpowers:writing-plans", "observability-monitoring:slo-implementation"]}
+  - {id: "09", phase: build, name: Build forms, owner: claude,
+     does: "Task brief F4, agent permissions F5 (mirrored in .claude/settings.json and the agent's fine-grained token), change record F6",
+     outputs: [F4-agent-task-brief.md, F5-agent-permissions.md, F6-change-record.md],
+     skills: ["mattpocock-skills:to-tickets", "anthropic-skills:coding-agent-security-baseline"]}
+  - {id: "10", phase: build, name: Build and verify, owner: claude,
+     does: "Isolated worktree, tests first, repo verify skill, evidence pack; escalate after 3 failed rounds or at the budget cap",
+     outputs: [evidence-pack/],
+     skills: ["superpowers:using-git-worktrees", "superpowers:test-driven-development", "superpowers:verification-before-completion", "anthropic-skills:agent-verification-gate"]}
+  - {id: "11", phase: build, name: Independent review, owner: reviewer,
+     does: "Fresh reviewer context, severity-tagged findings, diff-triggered checklist, clean CI on the head SHA",
+     outputs: [review-report.md],
+     skills: ["review-council:review-council", "claude-security:ci-review"]}
+  - {id: "12", phase: build, name: Pull request form, owner: you,
+     does: "F9 confirms intent, scope, evidence and risk acceptance (directions in every field)",
+     outputs: [F9-pr-form.md], skills: ["git-pr-workflows:git-workflow"]}
+  - {id: "13", phase: release, name: Prepare release, owner: ci,
+     does: "On merge to main: build once in trusted CI, attest provenance, publish the digest (F7)",
+     outputs: [F7-release-checklist.md], skills: ["engineering:deploy-checklist"]}
+  - {id: "14", phase: release, name: Learn, owner: claude,
+     does: "Postmortem F8 every project (short) or incident (full); misses become checklist rules; skill edits go through review",
+     outputs: [F8-postmortem.md], skills: ["incident-response:postmortem-writing"]}
+  - {id: "R", phase: release, name: Recover, owner: ci, conditional: canary_breach,
+     does: "Execute the rollback from the plan, verify recovery, record the incident",
+     outputs: [rollback-record.md], skills: ["incident-response:incident-runbook-templates"]}
+
+gates:
+  - id: G0
+    after: "04"
+    name: Approve F1 for discovery
+    approver: you
+    mechanism: record (chat approval allowed)
+    hold_if: [feasibility gaps, unmitigated high risk, no kill criteria in F1]
+    on_hold: "03"
+    material_inputs: [project/F1-idea-brief.md]
+  - id: G1
+    after: "07b"
+    name: Accept spec
+    approver: you
+    mechanism: record (chat approval allowed)
+    hold_if: [missing EARS acceptance criteria, acceptance test missing for an AC, open high-severity assumption, threat model incomplete]
+    on_hold: "07"
+    material_inputs: [project/F2-spec.md, project/threat-model.md, tests/acceptance/, project/assumption-risk-register.md]
+  - id: G2
+    after: "08"
+    name: Approve design and production plan
+    approver: you
+    mechanism: record (chat approval allowed)
+    hold_if: [no rollback path, canary limits not set, budget cap not set, regulatory artifact missing, residual risk not accepted]
+    on_hold: "08"
+    material_inputs: [project/F3-adr.md, project/production-plan.md, project/canary-policy.yaml, project/project.yaml]
+  - id: G3
+    after: "11"
+    name: CI passes on the head commit
+    approver: ci
+    mechanism: "required checks gatecheck, acceptance and policy (policy runs from the base branch)"
+    hold_if: [failed acceptance check, stale evidence SHA, unresolved must-fix finding, protected path changed without tier 3, gatecheck failure]
+    on_hold: "10"
+  - id: G4
+    after: "12"
+    name: You approve the merge
+    approver: you
+    mechanism: "you click Merge after the required checks pass (one account: GitHub cannot tell you from the agent, so the agent's merge block is a guardrail, not a boundary; release still needs you)"
+    hold_if: [evidence gaps, scope breach, stale checks, PR form incomplete]
+    on_hold: "10"
+  - id: G5
+    after: "13"
+    name: Authorize and canary the approved digest
+    approver: you
+    mechanism: "you run the authorize-canary workflow; it refuses any actor but B2P_OWNER and verifies attestation and digest"
+    hold_if: [provenance verification fails, digest mismatch, actor is not the owner]
+    on_hold: "13"
+  - id: G6
+    after: G5
+    name: Promote after a healthy canary
+    approver: you
+    mechanism: "you run the promote workflow; canary_check fails closed and the digest must equal G5"
+    hold_if: [missing telemetry (hold), limit breach (stop and recover), digest differs from G5]
+    on_hold: "R"
+
+flow:
+  - ["01", "02", "03", "04", G0]
+  - ["05", "06", "07", "07b", G1, "08", G2]
+  - ["09", "10", "11", G3, "12", G4]
+  - ["13", G5, G6, "14"]
+rework:
+  - {from: "05", to: G0, when: research overturns the idea}
+  - {from: G6, to: "R", when: canary breach}
+  - {from: "R", to: "14", when: recovery verified}
+  - {from: any_gate, to: affected_step, when: material input changes after approval}
+
+material_change:
+  description: Any change to these paths after the gate that approved them reopens that gate.
+  paths: [project/F2-spec.md, tests/acceptance/, project/threat-model.md, project/F3-adr.md, project/production-plan.md, project/canary-policy.yaml, project/project.yaml]
+  also: [new dependency, risk tier change]
+  note: Each gate's material_inputs list is the authoritative set gatecheck hashes; this list is the human summary.

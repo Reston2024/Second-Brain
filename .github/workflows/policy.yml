@@ -1,0 +1,30 @@
+# Approval policy check (required status check name: policy).
+# pull_request_target runs THIS file as it exists on the base branch, with the base
+# branch checked out. It never checks out or runs PR code: the PR's file list and its
+# project.yaml are fetched through the API as data. Do not add a checkout of the PR head.
+name: policy
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  policy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4   # base branch only
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r tools/requirements.txt
+      - name: Fetch PR file list and project.yaml as data
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[] | {filename, additions, deletions}' | jq -s . > "$RUNNER_TEMP/changes.json"
+          gh api "repos/$GITHUB_REPOSITORY/contents/project/project.yaml?ref=$HEAD" --jq .content | base64 -d > "$RUNNER_TEMP/project.yaml"
+      - name: Evaluate base-branch policy
+        run: python3 tools/approval_policy.py --policy .github/approval-policy.yaml --project "$RUNNER_TEMP/project.yaml" --changes "$RUNNER_TEMP/changes.json"

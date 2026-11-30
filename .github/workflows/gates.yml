@@ -1,0 +1,42 @@
+# G3: required checks on the PR head commit. Require the job names gatecheck and acceptance
+# (and policy, from policy.yml) on main, with "require branches to be up to date".
+# The gate checker and workflow definition come from the BASE branch, so a PR cannot
+# weaken the rules that judge it. The PR's own tools are still exercised by the gate pack.
+name: gates
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  gatecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Trusted copy of the checker (base branch)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .base
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r .base/tools/requirements.txt
+      - name: Diagrams match workflow.yaml
+        run: python3 tools/render_diagrams.py --check
+      - name: Gate pack (controls still block, PR tools)
+        run: python3 -m pytest tests/gate_pack -q
+      - name: Gates for merge (base checker, base workflow, PR data, bound to head SHA)
+        env:
+          B2P_ROOT: ${{ github.workspace }}
+          B2P_WORKFLOW: ${{ github.workspace }}/.base/workflow/workflow.yaml
+        run: python3 .base/tools/gatecheck.py --stage merge --head-sha "${{ github.event.pull_request.head.sha }}"
+  acceptance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r tools/requirements.txt
+      - name: Acceptance tests
+        run: ./ci/test.sh

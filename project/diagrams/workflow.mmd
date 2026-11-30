@@ -1,0 +1,69 @@
+%% Generated from workflow/workflow.yaml - do not edit by hand
+flowchart TD
+  classDef you fill:#1f4fa3,color:#fff,stroke:#7aa7ff
+  classDef claude fill:#0f6b5e,color:#fff,stroke:#5fd3bf
+  classDef ci fill:#3a3f4b,color:#fff,stroke:#9aa3b5
+  classDef reviewer fill:#4b2e83,color:#fff,stroke:#b39bff
+  classDef gate fill:#c2541c,color:#fff,stroke:#ffb38a
+  subgraph frame["Frame the project"]
+    S01["01 Intake<br/>You"]:::you
+    S02["02 Feasibility scan<br/>Claude"]:::claude
+    S03["03 Brainstorm<br/>Claude"]:::claude
+    S04["04 Pick<br/>You"]:::you
+    G0{"G0 Approve F1 for discovery"}:::gate
+  end
+  subgraph design["Research and design"]
+    S05["05 Verified research<br/>Claude"]:::claude
+    S06["06 Clarify<br/>You"]:::you
+    S07["07 Spec and design<br/>Claude"]:::claude
+    S07b["07b Regulatory artifacts (if flagged)<br/>Claude"]:::claude
+    S08["08 Production plan<br/>Claude"]:::claude
+    G1{"G1 Accept spec"}:::gate
+    G2{"G2 Approve design and production plan"}:::gate
+  end
+  subgraph build["Build and verify"]
+    S09["09 Build forms<br/>Claude"]:::claude
+    S10["10 Build and verify<br/>Claude"]:::claude
+    S11["11 Independent review<br/>Reviewer agent"]:::reviewer
+    S12["12 Pull request form<br/>You"]:::you
+    G3{"G3 CI passes on the head commit"}:::gate
+    G4{"G4 You approve the merge"}:::gate
+  end
+  subgraph release["Release, recover and learn"]
+    S13["13 Prepare release<br/>CI"]:::ci
+    S14["14 Learn<br/>Claude"]:::claude
+    SR["R Recover<br/>CI"]:::ci
+    G5{"G5 Authorize and canary the approved digest"}:::gate
+    G6{"G6 Promote after a healthy canary"}:::gate
+  end
+  S01 --> S02
+  S02 --> S03
+  S03 --> S04
+  S04 --> G0
+  G0 --> S05
+  S05 --> S06
+  S06 --> S07
+  S07 --> S07b
+  S07b --> G1
+  G1 --> S08
+  S08 --> G2
+  G2 --> S09
+  S09 --> S10
+  S10 --> S11
+  S11 --> G3
+  G3 --> S12
+  S12 --> G4
+  G4 --> S13
+  S13 --> G5
+  G5 --> G6
+  G6 --> S14
+  G0 -. hold .-> S03
+  G1 -. hold .-> S07
+  G2 -. hold .-> S08
+  G3 -. hold .-> S10
+  G4 -. hold .-> S10
+  G5 -. hold .-> S13
+  G6 -. hold .-> SR
+  S05 -. "research overturns the idea" .-> G0
+  G6 -. "canary breach" .-> SR
+  SR -. "recovery verified" .-> S14

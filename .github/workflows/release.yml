@@ -1,0 +1,124 @@
+# G5 release path (solo). You start this run from the Actions tab or `gh workflow run release.yml`.
+# Starting it IS your G5 authorization: the owner-check job refuses anyone but vars.B2P_OWNER,
+# and the agent's token has no Actions permission, so it cannot start this run.
+# Works on private repos on every plan (no environment required-reviewer feature needed).
+# Promotion (G6) is a second run you start: promote.yml with this run's id.
+name: release
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  owner-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Only the owner may authorize a release (G5)
+        env:
+          OWNER: ${{ vars.B2P_OWNER }}
+          ACTOR: ${{ github.actor }}
+          TRIGGER: ${{ github.triggering_actor }}
+        run: |
+          test -n "$OWNER" || { echo "Set repository variable B2P_OWNER (docs/setup-github.md)"; exit 1; }
+          test "$ACTOR" = "$OWNER" && test "$TRIGGER" = "$OWNER" || { echo "HOLD: $TRIGGER is not the owner"; exit 1; }
+          test "$GITHUB_REF" = "refs/heads/main" || { echo "HOLD: release only from main"; exit 1; }
+
+  build:
+    needs: owner-check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    outputs:
+      digest: ${{ steps.digest.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r tools/requirements.txt
+      - name: Build once (must write dist/artifact.tar.gz)
+        run: ./ci/build.sh
+      - id: digest
+        run: echo "digest=sha256:$(sha256sum dist/artifact.tar.gz | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: dist/artifact.tar.gz
+      - name: Record artifact
+        run: python3 tools/record.py artifact --candidate-sha "$GITHUB_SHA" --digest "${{ steps.digest.outputs.digest }}"
+      - name: Gates for release (G0-G2 fresh, traceability, candidate matches)
+        run: python3 tools/gatecheck.py --stage release --candidate-sha "$GITHUB_SHA"
+      - name: Record G5 (you started this run)
+        run: python3 tools/record.py gate G5 approved --by "${{ github.triggering_actor }}" --via github --digest "${{ steps.digest.outputs.digest }}" --candidate-sha "$GITHUB_SHA"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-bundle
+          path: |
+            dist/artifact.tar.gz
+            project/record.jsonl
+
+  canary:
+    needs: build
+    runs-on: ubuntu-latest
+    outputs:
+      result: ${{ steps.check.outputs.result }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r tools/requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-bundle
+      - name: Verify provenance and digest before deploying
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh attestation verify dist/artifact.tar.gz -R "$GITHUB_REPOSITORY"
+          test "sha256:$(sha256sum dist/artifact.tar.gz | cut -d' ' -f1)" = "${{ needs.build.outputs.digest }}"
+      - name: Deploy canary
+        run: ./deploy/canary.sh "${{ needs.build.outputs.digest }}"
+      - name: Export telemetry (must write telemetry.json)
+        run: ./deploy/export-telemetry.sh > telemetry.json
+      - id: check
+        name: Compare canary to control (0 healthy, 2 hold, 3 breach)
+        run: |
+          code=0
+          python3 tools/canary_check.py --policy project/canary-policy.yaml --telemetry telemetry.json || code=$?
+          case "$code" in 0) r=healthy ;; 2) r=hold ;; *) r=breach ;; esac
+          python3 tools/record.py canary --digest "${{ needs.build.outputs.digest }}" --result "$r"
+          echo "result=$r" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-record
+          path: project/record.jsonl
+      - name: Report
+        run: |
+          r="${{ steps.check.outputs.result }}"
+          echo "Canary result: $r. Healthy -> run promote.yml with release_run_id=${{ github.run_id }}." >> "$GITHUB_STEP_SUMMARY"
+          if [ "$r" = "hold" ]; then echo "HOLD: window or sample not complete; re-run this job later"; exit 1; fi
+
+  rollback:   # step R
+    needs: [build, canary]
+    if: needs.canary.outputs.result == 'breach'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r tools/requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-record
+          path: project
+      - name: Roll back
+        run: ./deploy/rollback.sh "${{ needs.build.outputs.digest }}"
+      - name: Record hold
+        run: python3 tools/record.py gate G6 held --by ci --via ci --note "canary breach; rolled back; write rollback-record.md and F8"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: record-final
+          path: project/record.jsonl

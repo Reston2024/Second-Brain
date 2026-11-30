@@ -1,0 +1,18 @@
+# project/project.yaml - written at step 01 from the intake pop-ups (2026-11-29).
+# A change to this file after G2 reopens G2 (gatecheck hashes it).
+name: vault-compile-layer
+goal: "Add a Karpathy-style compile layer and a local, proposals-only dream pass to the TEST_Claud Second Brain vault, so cross-conversation knowledge compounds without lowering its provenance bar"
+owner: "Reston2024"
+owner_github: "Reston2024"  # the only human approver (G0-G6)
+agent_github: ""            # single-account mode: the agent uses a fine-grained token on owner_github (no second account)
+users: only-me
+tier: 2                     # standard; blast radius = time lost on bad notes; proposals-only design
+data_class: pii             # vault transcripts hold personal background, legal and OSINT material
+regulatory_flags: []
+budget_cap_usd: 50          # owner choice "Under $50"; dream runs on the Claude Code subscription
+deadline: "2026-12-13"      # owner choice "within 2 weeks"
+run_mode: repository
+deploy_target: none         # local scripts + Claude Code scheduled job on the owner's PC
+repo_layout: "code in a new private GitHub repo (full gates); vault data stays local and is never pushed; tests use synthetic notes"
+vault_path: ""  # machine-local: set `vault` in dream/local.toml (git-ignored)
+baa_confirmed: false        # not applicable (no PHI)

@@ -1,0 +1,39 @@
+# Approval policy, evaluated by tools/approval_policy.py in the "policy" check.
+# CI always reads this file from the BASE branch, so a pull request cannot loosen
+# the rules that judge it. Changing this file is itself a Tier 3 change.
+#
+# Solo model: you are the only human approver. The policy never approves anything.
+# It decides whether the change is allowed to reach your approval at its tier,
+# and states exactly what you must look at before you tap Approve.
+#
+# mode: observe  -> report what would be blocked, never fail (first 2 weeks)
+# mode: enforce  -> fail the required "policy" check on a block
+mode: observe
+
+# Paths that make any change Tier 3 (rules from pr-approval-policy "never auto").
+never_auto:
+  - {glob: ".github/**",            why: "CI, branch rules and this policy"}
+  - {glob: ".claude/**",            why: "agent permissions and hooks"}
+  - {glob: "AGENTS.md",             why: "agent instructions"}
+  - {glob: "CLAUDE.md",             why: "agent instructions"}
+  - {glob: "tools/**",              why: "the gate checker itself"}
+  - {glob: "workflow/**",           why: "the workflow source of truth"}
+  - {glob: "tests/gate_pack/**",    why: "tests of the gate checker"}
+  - {glob: "project/record.jsonl",  why: "approval record (CI and record.py only)"}
+  - {glob: "deploy/**",             why: "release and rollback"}
+  - {glob: "**/migrations/**",      why: "data migrations"}
+  - {glob: "**/auth/**",            why: "authentication and permissions"}
+  - {glob: "**/*secret*",           why: "secrets handling"}
+  - {glob: "**/requirements*.txt",  why: "new or changed dependencies"}
+  - {glob: "**/package.json",       why: "new or changed dependencies"}
+  - {glob: "**/pyproject.toml",     why: "new or changed dependencies"}
+  - {glob: "**/go.mod",             why: "new or changed dependencies"}
+
+# Tier 1 (fast lane) limits. Above these, the change must be Tier 2 or higher.
+tier1:
+  max_changed_lines: 200
+  max_files: 10
+  allowed_globs: ["docs/**", "**/*.md", "tests/**", "scripts/**"]
+
+# Acceptance tests frozen at G1 are enforced by gatecheck (hash of tests/acceptance/)
+# and the local PreToolUse hook, not by this policy.

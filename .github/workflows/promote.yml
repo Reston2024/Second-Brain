@@ -1,0 +1,63 @@
+# G6 promote (solo). You start this after a healthy canary:
+#   gh workflow run promote.yml -f release_run_id=<id of the release run>
+# The run refuses anyone but vars.B2P_OWNER, re-checks that the release run was yours and
+# succeeded, verifies provenance, and promotes only the digest you authorized at G5.
+name: promote
+on:
+  workflow_dispatch:
+    inputs:
+      release_run_id:
+        description: "Run id of the release.yml run whose canary was healthy"
+        required: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Only the owner may promote (G6)
+        env:
+          OWNER: ${{ vars.B2P_OWNER }}
+          TRIGGER: ${{ github.triggering_actor }}
+        run: |
+          test -n "$OWNER" || { echo "Set repository variable B2P_OWNER"; exit 1; }
+          test "$TRIGGER" = "$OWNER" || { echo "HOLD: $TRIGGER is not the owner"; exit 1; }
+      - name: The release run must be yours, from main, and successful
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ vars.B2P_OWNER }}
+          RUN: ${{ inputs.release_run_id }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" > run.json
+          test "$(jq -r .path run.json)" = ".github/workflows/release.yml" || { echo "HOLD: not a release run"; exit 1; }
+          test "$(jq -r .head_branch run.json)" = "main" || { echo "HOLD: release run not on main"; exit 1; }
+          test "$(jq -r .triggering_actor.login run.json)" = "$OWNER" || { echo "HOLD: release run not started by owner"; exit 1; }
+          test "$(jq -r .conclusion run.json)" = "success" || { echo "HOLD: release run did not succeed (canary hold or breach)"; exit 1; }
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r tools/requirements.txt
+      - name: Fetch the release bundle and record from that run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "${{ inputs.release_run_id }}" -n release-bundle -D bundle
+          gh run download "${{ inputs.release_run_id }}" -n release-record -D project
+      - name: Verify provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh attestation verify bundle/dist/artifact.tar.gz -R "$GITHUB_REPOSITORY"
+      - id: digest
+        run: echo "digest=sha256:$(sha256sum bundle/dist/artifact.tar.gz | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Gates for promote (G5 by owner for this digest, healthy canary recorded)
+        run: python3 tools/gatecheck.py --stage promote --digest "${{ steps.digest.outputs.digest }}"
+      - name: Record G6
+        run: python3 tools/record.py gate G6 approved --by "${{ github.triggering_actor }}" --via github --digest "${{ steps.digest.outputs.digest }}"
+      - name: Promote
+        run: ./deploy/promote.sh "${{ steps.digest.outputs.digest }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: record-final
+          path: project/record.jsonl

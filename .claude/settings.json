@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Read(./secrets/**)",
+      "Edit(/project/record.jsonl)",
+      "Bash(gh pr merge *)",
+      "Bash(gh api *merge*)",
+      "Bash(git push origin main*)",
+      "Bash(git push * main)",
+      "Bash(gh release *)",
+      "Bash(gh workflow run *)",
+      "Bash(gh run rerun *)",
+      "Bash(gh pr review *)",
+      "Bash(gh auth switch *)",
+      "Bash(gh auth login *)",
+      "Bash(gh api *reviews*)",
+      "Bash(gh api *dispatches*)",
+      "Edit(/.github/approval-policy.yaml)",
+      "Bash(git push --force *)",
+      "Bash(git push -f *)"
+    ],
+    "ask": [
+      "Edit(/.github/**)",
+      "Edit(/.claude/**)",
+      "Edit(/workflow/**)",
+      "Edit(/project/canary-policy.yaml)",
+      "Bash(git push *)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PROJECT_DIR}/.claude/hooks/protect_paths.py\""
+          }
+        ]
+      }
+    ]
+  }
+}
