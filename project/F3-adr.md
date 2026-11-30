@@ -28,7 +28,22 @@ Consequences (+/-):
 - (-) Exact-match grounding rejects true claims whose quotes the model paraphrased; the run log counts these so the rate is visible.
 - (-) The model steps aren't unit-testable; only the gates are. The first run is a supervised test.
 
+## ADR-002 (2026-11-30): the model step cannot write the vault
+Context: three review rounds each found a new way for the model step, which ran as a Claude desktop
+scheduled task with file tools and a shell, to change the vault during its window (forged cards, status
+flips, bookkeeping resets, files dropped in the run folder). Each detector added a new edge case.
+Decision: a deterministic driver (`dream/weekly.py`, run by Windows Task Scheduler) does select and
+finalize itself and runs the model as one restricted `claude -p` call (AC-17). The model gets read
+access to the vault and edit access only to a per-run outbox outside it. No shell, web or MCP tools.
+Spend comes from the CLI's reported cost, capped with `--max-budget-usd` (AC-20).
+Alternatives rejected: more detectors (the class stays open); OS-level sandboxing (not available
+for this setup on Windows in the docs checked); a separate Windows user for the model (heavier for one owner).
+Consequences: (+) forged cards, status flips and bookkeeping tampering have no write path; the existing
+checks stay as defence in depth. (−) Needs Claude Code at the minimum version for `--restricted` and
+`--permission-prompts`; the run no longer appears in the desktop app's task list.
+
 ## Invariants agents must preserve (copied into AGENTS.md)
+- The model step has no tool that can write the vault or run commands (ADR-002).
 - The dream pass writes only new `70-Connections/G2-*.md` files and `_meta/dream-runs/`.
 - Proposals are always `connection_status: pending` and `apply_action: flag-only`, and never carry `maturity`.
 - Every written proposal cites chunk_ids whose text contains each quote verbatim (≥ 40 characters).

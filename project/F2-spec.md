@@ -58,6 +58,16 @@ Out of scope:
   - the share of duplicates
   - the historical control (40.0% material defect, n=50, 2026-09-11), shown next to them with the sentence: "Historical control, not a parallel arm: differences may reflect different transcripts." (REQ-5)
 
+### Amendment D (G1 reopened 2026-11-30, owner chose option D after three review rounds)
+The model step gets **no write access to the vault**. A deterministic driver runs the whole pass; the
+model writes only into a per-run outbox outside the vault, and permissions enforced by Claude Code
+(not the prompt) keep it there. AC-1 to AC-16 are unchanged.
+- AC-17 WHEN a run is started THE SYSTEM SHALL run it through `dream/weekly.py`, which performs select, the model step and finalize in that order, and the model step SHALL be one `claude -p` call with: `--restricted`, `--strict-mcp-config` and no MCP config, `--tools "Read,Glob,Grep,Write,Edit,Agent"`, `--disallowedTools` covering `Bash`, `PowerShell`, `WebFetch`, `WebSearch`, `NotebookEdit` and `mcp__*`, `--permission-mode dontAsk`, `--permission-prompts none`, and a `--settings` file that allows `Edit` only under the run's outbox and denies `Edit` under the vault. (REQ-3)
+- AC-18 IF the outbox or the baseline directory resolves inside the vault, or the installed Claude Code is older than the minimum version the flags in AC-17 need, THEN THE SYSTEM SHALL refuse to start and log the reason. (REQ-3)
+- AC-19 WHEN finalize runs THE SYSTEM SHALL read `candidates.json` and `analyzed.json` only from the run's outbox, and SHALL hold if the outbox holds any other file the model created. The chunk sidecar and the selection copy the model reads are written into the outbox by select, not into the vault. (REQ-3)
+- AC-20 WHEN the model step ends THE SYSTEM SHALL record that run's spend from the CLI's reported cost, SHALL hold if the cost is missing or not a finite, non-negative number, and SHALL pass `--max-budget-usd` equal to the budget left. (REQ-4)
+- AC-21 IF, between select and finalize, a `G2-*.md` card appears that the gates did not write, or an existing card's content changes beyond its `connection_status` and `review_status` fields (compared as parsed frontmatter plus body), THEN THE SYSTEM SHALL hold, list the cards, and not advance state; a status change or a deleted card is the owner reviewing and is allowed. (REQ-3)
+
 ## 4. Interfaces, data contracts and invariants (must never change without reopening G1)
 - Module `dream/gates.py` (deterministic, no network, no LLM calls) exposes:
   - `select_transcripts(vault, cutoff, state) -> list[str]`
@@ -75,17 +85,19 @@ Out of scope:
 - Chunk store: production reads `chunks(chunk_id, text)` from `_meta/index/vault.duckdb` with `read_only=True` (confirmed 2026-11-29: table `chunks` with columns `chunk_id, layer, path, conversation_id, conversation_title, source_date, speaker, seq, char_offset, n_chars, text`). Tests pass a dict.
 - Amendment (G1 reopened 2026-11-29): the index is never rebuilt, so transcripts dated on or after the cutoff have no rows in it.
   - `dream/chunks.py` chunks those transcripts with the index's own algorithm: `chunk_transcript()` and `chunk_id = sha1(f"{folder}/{fn}|{seq}|{off}|{k}|{txt}")[:16]`, from `_meta/tools/build_index.py`.
-  - It appends them to `_meta/dream-runs/chunks.jsonl`, which is inside the allowed write path.
+  - It writes them to the run's outbox (`chunks.jsonl`), outside the vault (amendment D; previously `_meta/dream-runs/chunks.jsonl`).
   - The chunk store is the union of the index (read-only) and that sidecar.
   - A parity test recomputes chunk_ids for existing transcripts and requires an exact match with the live index; it runs on the owner's PC, not in CI.
+- Driver `dream/weekly.py` (amendment D): `main(argv)` runs select → model step → finalize; the model step is built by `model_command(vault, outbox, settings_path, budget_left) -> list[str]` so its flags are unit-tested. Outbox: `<DREAM_OUTBOX_DIR or <repo>/.dream-outbox>/<run_id>/`.
 - Invariants:
   - The dream pass never writes outside `70-Connections/G2-*.md` and `_meta/dream-runs/`.
+  - The model step never has a tool that can write the vault or run commands (AC-17).
   - It never opens the index writable.
   - It never sets `maturity` and never sets `connection_status` to anything but `pending`.
 
 ## 5. Non-functional
 - Data class: PII. Runs only on the owner's PC; no vault content leaves the machine except through the Claude app session itself.
-- Runtime: a scheduled task in the Claude desktop app.
+- Runtime: Windows Task Scheduler runs `python dream/weekly.py` weekly (amendment D; previously a Claude desktop scheduled task, which gave the model a shell).
 - Audit: every run leaves a JSON run log.
 - Accessibility: not applicable.
 

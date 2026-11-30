@@ -32,9 +32,12 @@ Category names follow the OWASP Top 10 for Agentic Applications 2026 (ASI01–AS
 | Information disclosure: PII leaves PC | runtime | local scheduled task; no hosted dreaming; repo holds no vault data (.gitignore) | ADR-001; repo review |
 | Denial of service: queue flood | queue | cap 25; stalled-queue stop | AC-7, AC-14 |
 | Elevation: proposal tries to apply itself | gates/apply | only `flag-only`; governed_apply ignores non-`accepted` | AC-15 |
+| Tampering/Elevation: model step writes the vault (forged cards, status flips, bookkeeping, dropped files) | model step | ADR-002: restricted `claude -p`, no shell/web/MCP, `dontAsk`, edits allowed only in an outbox outside the vault, vault edits denied; queue and snapshot checks kept as backup | AC-17–19, AC-21, AC-9 |
+| Tampering: model output injects active Markdown into cards | gates | `inert()` escapes all model and transcript text | unit tests (S-1) |
+| Denial of wallet: runaway model spend | model step | `--max-budget-usd` = budget left; spend from the CLI's reported cost | AC-14, AC-20 |
 
 ## Residual risks accepted by owner
 - The model's reading of transcripts can't be unit-tested; only the gates can. The first run is supervised.
 - The historical control is weak (A-13).
-- `main` is unprotected until GitHub Pro is applied (A-12).
-- The scheduled task runs with the owner's own permissions on the PC, so the integrity snapshot is detective, not preventive, against an out-of-bounds write by the model's own tools.
+- `main` is protected by a ruleset since the repo went public (A-12 closed 2026-11-30).
+- Write restriction for the model step is enforced by Claude Code's permission system, not by the OS. A Claude Code defect, or a managed-settings mod that approves calls, could weaken it; the snapshot and queue checks remain as detective backup (ADR-002).
