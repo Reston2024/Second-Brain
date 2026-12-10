@@ -23,6 +23,7 @@ Constraints (regulatory flags, data class, latency, budget cap):
 - First usable version by 2026-12-13.
 - Code lives in a private GitHub repo; vault data never leaves your PC.
 - Every dream proposal quotes one verbatim line, with its chunk_id, from each conversation it links. Before a proposal enters 70-Connections, every quote must pass the vault's `check_quotes`, and a shortened quote ("...") must not drop a negation (never, not, no, without). A proposal that fails is held back from the review queue and logged with the reason.
+- The dream pass writes only inside the vault, which lives outside this repository: proposals, the held-back log, run reports and any cache. Nothing it produces is written into the repo folder. CI fails any commit that adds vault content (transcripts, notes, proposals, logs, `.duckdb` files).
 
 Riskiest assumption and the cheapest test of it:
 That you will accept enough dream proposals for the review time to pay off. Cheapest test: run one pass on the 20 most recent transcripts, have you triage the proposals, and compute your accept rate. This happens before scheduling anything.
