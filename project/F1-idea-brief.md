@@ -30,6 +30,14 @@ That you will accept enough dream proposals for the review time to pay off. Chea
 
 Kill criteria (stop if ___ by ___):
 Stop if your accept rate is below 60% (the existing extractors' non-defect rate) across the first 2 weekly runs, by 2026-12-27.
+- Accept rate is judged on its Wilson 95% interval, not the point estimate: stop if the interval's upper bound is below 60%; if the interval straddles 60%, record the result as inconclusive and decide whether to extend by one run.
+- Every run reports two numbers: (a) generated proposals that pass the quote check, out of all generated, and (b) your accept rate on the proposals shown. Held-back proposals are never dropped from the record, so (b) cannot look better by filtering alone.
+
+Carried forward to the spec (decide at G1, not G0):
+- Proposal card: quotes tagged by speaker (Adam / Claude / tool output); information, assumptions and judgment kept separate; likelihood and confidence stated separately; corrections written as "previously X, now Y, because Z"; model and prompt recorded per proposal.
+- Deduplication key (sorted chunk_id pair) so a connection is never re-proposed across weekly runs.
+- Proposal frontmatter as a fixed record format (required fields, allowed likelihood terms, chunk_ids that exist), checked before queueing; frontmatter is the only copy of each record.
+- Occasional blind re-review of an already-decided proposal to check your own consistency.
 
 Feasibility verdict (from feasibility-scan.md):
 Proceed with conditions:
