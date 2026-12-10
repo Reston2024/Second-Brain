@@ -30,4 +30,4 @@ This repository runs the Brainstorm-to-Production workflow (solo approval). `wor
 - **No PHI in the repository** unless `baa_confirmed: true` is in project.yaml. Use synthetic data.
 
 ## Project-specific invariants (copied from F3 ADRs)
-- (add here)
+- **Release gates removed (2026-12-10).** `deploy_target: none`, so G5, G6, step 13 and Recover do not apply, and `gatecheck --stage release|promote` holds as "not applicable". This followed AI-simulated expert advice, not a human review: see `project/decisions/2026-12-10-remove-release-gates.md`.

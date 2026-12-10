@@ -230,9 +230,17 @@ def run(stage, candidate_sha=None, digest=None, head_sha=None):
     level = STAGES.index(stage)
     project = wf.load_project(root)
     check_gates(root, entries, gates, ["G0"] if level == 0 else ["G0", "G1", "G2"], problems)
+    no_deploy = str(project.get("deploy_target", "")).strip().lower() == "none"
+    if no_deploy and stage in ("release", "promote"):
+        # Release stages removed for projects with nothing to deploy.
+        # See project/decisions/2026-12-10-remove-release-gates.md.
+        problems.append(f"{stage} stage not applicable: deploy_target is none "
+                        "(release gates removed; see project/decisions/2026-12-10-remove-release-gates.md)")
+        return problems
     if level >= 1:
         check_project(root, project, wfdef, problems)
-        check_canary_policy(root, problems)
+        if not no_deploy:
+            check_canary_policy(root, problems)
     if level >= 2:
         check_traceability(root, project, problems, head_sha)
         check_review(root, project, head_sha, problems)

@@ -384,3 +384,29 @@ def test_diagram_drift_detected(proj):
     mmd = proj / "project/diagrams/workflow.mmd"
     mmd.write_text(mmd.read_text() + "%% hand edit\n")
     assert run("render_diagrams.py", "--check", root=proj).returncode == 1
+
+
+# ---- deploy_target: none (release gates removed, 2026-12-10 decision) ------
+def no_deploy(proj):
+    p = proj / "project/project.yaml"
+    p.write_text(p.read_text(encoding="utf-8") + "deploy_target: none\n", encoding="utf-8")
+
+
+def test_no_deploy_blocks_release_and_promote(proj):
+    no_deploy(proj)
+    hold(run("gatecheck.py", "--stage", "release", "--candidate-sha", "abc123", root=proj), "not applicable")
+    hold(run("gatecheck.py", "--stage", "promote", "--digest", "sha256:aa", root=proj), "not applicable")
+
+
+def test_no_deploy_build_passes_without_canary_policy(proj):
+    no_deploy(proj)
+    (proj / "project/canary-policy.yaml").unlink()
+    run("record.py", "reopen", "G2", "--by", "owner", "--note", "deploy_target none", root=proj)
+    run("record.py", "gate", "G2", "approved", "--by", "owner", "--via", "chat", root=proj)
+    r = run("gatecheck.py", "--stage", "build", root=proj)
+    assert r.returncode == 0, r.stdout
+
+
+def test_deploy_target_set_still_requires_canary_policy(proj):
+    (proj / "project/canary-policy.yaml").unlink()
+    hold(run("gatecheck.py", "--stage", "build", root=proj), "canary-policy.yaml missing")
