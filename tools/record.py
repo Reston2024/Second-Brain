@@ -80,7 +80,11 @@ def cmd_gate(args) -> None:
         sys.exit(f"{args.by} is the agent identity; the agent never approves a gate")
     if args.decision == "approved" and args.via == "github" and owner and args.by != owner:
         sys.exit(f"{args.gate} via github must be approved by the owner ({owner}), not {args.by}")
-    inputs = {p: wf.hash_path(root, p) for p in gates[args.gate].get("material_inputs", [])}
+    paths = gates[args.gate].get("material_inputs", [])
+    if str(project.get("deploy_target", "")).strip().lower() == "none":
+        # No deployment, so no canary policy (project/decisions/2026-12-10-remove-release-gates.md).
+        paths = [p for p in paths if p != "project/canary-policy.yaml"]
+    inputs = {p: wf.hash_path(root, p) for p in paths}
     missing = [p for p, h in inputs.items() if h is None]
     if args.decision == "approved" and missing:
         sys.exit("cannot approve; missing inputs: " + ", ".join(missing))

@@ -1,5 +1,10 @@
 # GitHub setup, solo model (one time per repository)
 
+> **This project (2026-12-10):** the release sections below (G5, G6, `release.yml`, `promote.yml`,
+> `deploy/`) no longer apply. Those files were moved to `archive/release-gates/` because the project
+> has nothing to deploy. The change followed AI-simulated expert advice, not a human review. See
+> `project/decisions/2026-12-10-remove-release-gates.md`.
+
 You are the only human approver and there is only one GitHub account: yours. Independence
 comes from a fresh reviewer agent, CI checks that run from the base branch, and an agent token
 that cannot start workflows, so it can never release.
